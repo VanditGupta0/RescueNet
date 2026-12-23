@@ -2,156 +2,152 @@
 
 ![Python](https://img.shields.io/badge/Python-3.13-3776AB?logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-AMP-EE4C2C?logo=pytorch&logoColor=white)
-![Model](https://img.shields.io/badge/Model-DeepLabV3%2B%20%7C%20ResNet--50-blueviolet)
+![Best model](https://img.shields.io/badge/Best%20model-SegFormer--B2-blueviolet)
+![Test mIoU](https://img.shields.io/badge/Test%20mIoU-0.655-success)
 ![Kaggle](https://img.shields.io/badge/Run%20on-Kaggle%20T4-20BEFF?logo=kaggle&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
-This project does pixel-level semantic segmentation of high-resolution drone imagery taken after **Hurricane Michael**. Each pixel gets one of 12 classes, including **four building-damage levels** (no damage, minor, major, total destruction), plus debris, water, roads, vehicles and other scene classes. Damage maps like these can help responders decide where to send help first.
+We label every pixel of drone images taken after **Hurricane Michael** with one of 12 classes, including **four building-damage levels** (none, minor, major, total destruction), debris, water, roads and vehicles. Maps like these can help responders decide where to send help first.
 
-The project has two Kaggle notebooks:
-
-| # | Notebook | What it does |
-|---|----------|--------------|
-| 01 | [`01_eda_and_preprocessing.ipynb`](notebooks/01_eda_and_preprocessing.ipynb) · [Kaggle](https://www.kaggle.com/code/hisambhav/rescuenet-preprocessing) | Explores all 4,494 image/mask pairs, checks the labels, measures class imbalance, resizes the data once at 4:3 scale and computes class weights for the loss |
-| 02 | [`02_training_deeplabv3plus_resnet50.ipynb`](notebooks/02_training_deeplabv3plus_resnet50.ipynb) · [Kaggle](https://www.kaggle.com/code/hisambhav/02-rescuenet-training-new/notebook) | Trains a **DeepLabV3+ model with an ImageNet-pretrained ResNet-50 encoder** using mixed precision, a warm-up + cosine learning-rate schedule, a weighted CE + Dice loss, early stopping and checkpoints that can be resumed |
+We trained five models on the same data, from a CNN built from scratch to a pretrained transformer, and compared them on the same 450 held-out test images. The best, an improved **SegFormer-B2**, reaches **0.655 test mIoU**.
 
 <p align="center">
   <img src="assets/samples.jpg" width="90%" alt="RescueNet samples: UAV image, ground-truth mask and overlay">
 </p>
 
----
-
 ## Results
 
-The model was trained for 30 epochs on one NVIDIA Tesla T4 (about 162 s per epoch, about 1.4 h in total). Validation uses the **full 1024×768 images**, at the same scale as training.
+Test split, 450 images at 1024×768, with flip test-time augmentation (TTA):
 
-| Model | Encoder | Params | Best val mIoU | Val pixel acc. | Best epoch |
-|-------|---------|-------:|--------------:|---------------:|-----------:|
-| DeepLabV3+ | ResNet-50 (ImageNet) | 26.7 M | **0.5954** | **0.8011** | 28 / 30 |
+| Model | Pretrained | Params | Test mIoU | 95% CI | Mean F1 | Pixel acc. | ms / image |
+|-------|:----------:|-------:|----------:|:------:|--------:|-----------:|-----------:|
+| **SegFormer-B2, improved** | ImageNet | 24.7 M | **0.655** | 0.634–0.676 | **0.786** | **0.826** | 200 |
+| SegFormer-B2 | ImageNet | 24.7 M | 0.642 | 0.622–0.661 | 0.777 | 0.815 | 200 |
+| Ensemble of the other four models | – | 92.6 M | 0.627 | 0.607–0.645 | 0.765 | 0.806 | 471 |
+| DeepLabV3+ / ResNeXt-50 | ImageNet | 26.2 M | 0.613 | 0.593–0.630 | 0.754 | 0.792 | 107 |
+| DeepLabV3+ / ResNet-50 (baseline) | ImageNet | 26.7 M | 0.598 | 0.579–0.615 | 0.741 | 0.787 | 91 |
+| RescueUNet (our custom CNN) | None | 15.0 M | 0.572 | 0.552–0.589 | 0.719 | 0.774 | **73** |
+
+Confidence intervals come from 1,000 bootstrap resamples of the test images. Speed was measured on a Kaggle GPU and includes TTA. In the figures, "SegFormer-B2 (02e-a)" is the improved SegFormer.
 
 <p align="center">
-  <img src="assets/training_curves.png" width="90%" alt="Training and validation loss, val mIoU and pixel accuracy">
+  <img src="assets/test_miou_ci.png" width="70%" alt="Test mIoU of each model with 95% bootstrap confidence intervals">
 </p>
 
-The full per-epoch log (learning rate, losses, mIoU, pixel accuracy and epoch time) is in [`results/training_history.csv`](results/training_history.csv).
+### Key findings
 
----
+- **The transformer wins.** The original SegFormer-B2 beats the ResNet-50 baseline by 0.044 mIoU (paired 95% CI 0.033 to 0.055) at a similar parameter count, but takes about twice as long per image.
+- **Gentler class weights and weight averaging helped.** The improved SegFormer gains another 0.013 mIoU (paired 95% CI 0.004 to 0.022). The gain is not uniform: Total Destruction (+0.043), Vehicle (+0.039) and Debris (+0.033) improve most, while Major Damage drops by 0.017.
+- **Swapping only the encoder helped a little.** ResNeXt-50 instead of ResNet-50, with everything else fixed, adds 0.015 mIoU.
+- **Training from scratch is competitive but behind.** RescueUNet lands 0.027 mIoU below the baseline with 44% fewer parameters and no pretraining.
+- **Ensembling did not pay off.** Averaging the four original models scores below SegFormer-B2 alone and is more than twice as slow.
+- **Damage severity is the hard part.** Models find 92–96% of building pixels, but pick the exact damage level for only 78–81% of those. Over 90% of the rest are off by just one level.
+
+<p align="center">
+  <img src="assets/test_per_class_iou.png" width="95%" alt="Per-class test IoU for each model, and the change against the ResNet-50 baseline">
+</p>
+
+### Example predictions
+
+Two random images, the image the models disagree on most, and the hardest image for the best model. In the last one, every model predicts trees where the label says debris.
+
+<p align="center">
+  <img src="assets/test_predictions.png" width="100%" alt="Side-by-side predictions of all models on four test images">
+</p>
+
+<details>
+<summary><b>Confusion matrices</b></summary>
+<p align="center">
+  <img src="assets/test_confusion_matrices.png" width="100%" alt="Row-normalised 12-class confusion matrices for each model">
+</p>
+</details>
+
+<details>
+<summary><b>Training curves</b></summary>
+<p align="center">
+  <img src="assets/model_training_curves.png" width="95%" alt="Validation mIoU, pixel accuracy and loss curves for all five models">
+</p>
+
+RescueUNet's training loss includes an auxiliary term, so it is not directly comparable with the others. The per-epoch log of the ResNet-50 baseline is in [`results/training_history.csv`](results/training_history.csv).
+</details>
+
+## Notebooks
+
+| # | Notebook | What it does | Best val mIoU |
+|---|----------|--------------|--------------:|
+| 01 | [`01_eda_and_preprocessing`](notebooks/01_eda_and_preprocessing.ipynb) | Checks and explores the data, resizes it, computes class weights | – |
+| 02 | [`02_training_deeplabv3plus_resnet50`](notebooks/02_training_deeplabv3plus_resnet50.ipynb) | Baseline: DeepLabV3+ with ResNet-50 | 0.595 |
+| 02b | [`rescuenet-customcnn`](notebooks/rescuenet-customcnn.ipynb) | RescueUNet, our CNN trained from scratch | 0.576 |
+| 02c | [`02c-rescuenet-training-a-transformer-segformer`](notebooks/02c-rescuenet-training-a-transformer-segformer.ipynb) | SegFormer-B2 | 0.637 |
+| 02d | [`rescuenet-resnext`](notebooks/rescuenet-resnext.ipynb) | DeepLabV3+ with ResNeXt-50 | 0.604 |
+| 02e-a | [`segformer-improved`](notebooks/segformer-improved.ipynb) | SegFormer-B2 with gentler class weights and EMA | **0.650** |
+| 03 | [`03_rescuenet-eval`](notebooks/03_rescuenet-eval.ipynb) | Compares all five models on the test split | – |
+
+### Earlier iterations
+
+Kept for reference; you don't need them to reproduce the results.
+
+| Notebook | What it is |
+|----------|------------|
+| [`rescuenet`](notebooks/rescuenet.ipynb) | An early version of data exploration and preprocessing |
+| [`02-rescuenet-training-new`](notebooks/02-rescuenet-training-new.ipynb) | Same code as notebook 02 |
+| [`02-rescuenet-training-new2`](notebooks/02-rescuenet-training-new2.ipynb) | Notebook 02 plus automatic recovery from data-loader crashes (val mIoU 0.589) |
+| [`03-rescuenet-evaluation`](notebooks/03-rescuenet-evaluation.ipynb) | Evaluation of the first four models, before the improved SegFormer |
 
 ## Dataset
 
-[**RescueNet**](https://www.nature.com/articles/s41597-023-02799-4) (Rahnemoonfar et al., *Scientific Data*, 2023) contains UAV images collected after Hurricane Michael, with dense pixel-level labels.
+[**RescueNet**](https://www.nature.com/articles/s41597-023-02799-4) (Rahnemoonfar et al., 2023) has 4,494 labelled UAV images, mostly 4000×3000: **3,595 train / 449 val / 450 test**.
 
-| Split | Pairs | Native resolution |
-|-------|------:|-------------------|
-| Train | 3,595 | 4000×3000 (a few at 4056×3040) |
-| Val   |   449 | 〃 |
-| Test  |   450 | 〃 |
+**Classes:** Background, Debris, Water, Building (No Damage, Minor Damage, Major Damage, Total Destruction), Vehicle, Road, Tree, Pool, Sand.
 
-**Classes (12):** `Background`, `Debris`, `Water`, `Building_No_Damage`, `Building_Minor_Damage`, `Building_Major_Damage`, `Building_Total_Destruction`, `Vehicle`, `Road`, `Tree`, `Pool`, `Sand`
-
-The classes are **very imbalanced**. In the training set, the most frequent class (Debris, about 29.7% of pixels) is about **523×** more common than the rarest (Pool, about 0.06%).
+The classes are very imbalanced: Debris covers about 29.7% of training pixels, roughly **523×** more than Pool (0.06%).
 
 <p align="center">
-  <img src="assets/class_distribution.png" width="90%" alt="Pixel share and image presence per class">
+  <img src="assets/class_distribution.png" width="85%" alt="Pixel share and image presence per class">
 </p>
 
----
+## Method
 
-## Pipeline
+**Preprocessing.** Every image and mask is resized once to **1024×768**, which keeps the 4:3 shape. This removes the cost of decoding 12 MP files at every step, and lets training crops and validation images share the same scale. Class balance shifts by at most 0.03 percentage points.
 
-### 1. EDA & preprocessing ([notebook 01](notebooks/01_eda_and_preprocessing.ipynb))
+**Shared training setup.** Random-resized 512×512 crops with flips, 90° rotations and colour jitter; weighted cross-entropy + Dice loss; AdamW with warm-up and cosine decay; mixed precision; batch size 6 on one T4 (8 for the smaller RescueUNet). We keep the checkpoint with the best val mIoU, measured on full 1024×768 images.
 
-- **Robust pairing:** each image is matched to its mask by **file stem** (`xxx.jpg` ↔ `xxx_lab.png`), not by sorted position, so one missing file cannot misalign every later pair.
-- **Integrity checks:** the notebook reads the header of every file (dimensions, modes, image/mask size mismatches) and scans every full-resolution mask for label values outside 0–11.
-- **Distribution analysis:** pixel share per class, the share of images that contain each class, a class co-occurrence matrix, per-image class area, and RGB channel statistics.
-- **One-time offline resize to 1024×768.** This keeps the 4:3 aspect ratio, and both sides are divisible by 32. Images use `INTER_AREA` and masks use `INTER_NEAREST`, so no new label values are created. After resizing, the class balance changes by at most **0.03 percentage points**.
-- **Class weights:** median-frequency balancing clipped at 10, plus a gentler inverse-sqrt variant. Both are computed from the resized training masks.
-- **Packaging:** the outputs are bundled into a single `tar`, because Kaggle will not save notebook outputs that contain more than 500 files.
+**What differs per model:**
 
-**Why resize offline?** Training directly on the 12 MP originals had three problems:
+| Model | Epochs | Learning rate | Notes |
+|-------|-------:|---------------|-------|
+| DeepLabV3+ (both encoders) | 30 | 3e-4 | Identical settings; only the encoder changes |
+| RescueUNet | 80 | 1e-3 | Residual blocks with squeeze-and-excitation, ASPP context module, U-Net decoder, deep supervision |
+| SegFormer-B2 | 40 | 6e-5 encoder, 6e-4 decoder | MiT-B2 encoder with an all-MLP decoder |
+| SegFormer-B2, improved | 40 | Same as above | Inverse-square-root class weights instead of clipped median-frequency, plus an exponential moving average (EMA) of the weights |
 
-| Problem | Effect |
-|---|---|
-| Decoding 12 MP JPEG + 12 MP PNG on every step | The GPU was idle while it waited for the DataLoader |
-| Train = 512 crop at full resolution; Val = whole image squashed to 512×512 | Validation ran at about **7.8× a different scale**, with a distorted aspect ratio, so its scores were misleading |
-| A 512 crop of a 4000×3000 image covers about 2% of the scene | Too little context; a whole building often did not fit in a crop |
+**Lessons from running on Kaggle:**
 
-<p align="center">
-  <img src="assets/scale_comparison.jpg" width="95%" alt="Old vs new crop/scale setup">
-</p>
-
-### 2. Training ([notebook 02](notebooks/02_training_deeplabv3plus_resnet50.ipynb))
-
-| Component | Choice |
-|-----------|--------|
-| Architecture | DeepLabV3+ (`segmentation-models-pytorch`) |
-| Encoder | ResNet-50, ImageNet weights |
-| Train input | Random-resized 512×512 crops (about 0.7–1.4× zoom around native scale), horizontal/vertical flips, 90° rotations, brightness/contrast and HSV jitter |
-| Val input | Full 1024×768 images, no resizing |
-| Loss | Weighted cross-entropy (median-frequency weights, clipped) + multiclass Dice |
-| Optimizer | AdamW (lr 3e-4, wd 1e-4), gradient clipping at 1.0 |
-| Schedule | Linear warm-up for 1 epoch, then cosine decay to 1% of the peak LR, stepped every batch |
-| Precision | Mixed precision (fp16 autocast + GradScaler), `channels_last` memory format |
-| Batch | 6 training / 2 validation on one T4 |
-| Metrics | mIoU and pixel accuracy from a confusion matrix built on the GPU |
-| Model selection | Best val mIoU checkpoint; early-stopping patience of 8 |
-
-<p align="center">
-  <img src="assets/augmented_crops.jpg" width="90%" alt="Augmented training crops with masks">
-</p>
-
----
-
-## Engineering notes
-
-These are the problems I ran into on Kaggle and how I fixed them:
-
-- **RAM leak with `nn.DataParallel`.** On 2× T4, the main process grew by about 10 GB of system RAM per epoch, and Kaggle killed the kernel in epoch 3. Training now runs on **one GPU** and stays steady at about 3 GB of RAM. As a safeguard, system RAM is checked every 50 steps, and the run stops cleanly (and can be resumed) if usage goes above a set limit.
-- **Lighter data transfer between processes.** DataLoader workers return **`uint8`** tensors. Converting to float, normalizing and casting to `long` all happen on the GPU, which makes the batches passed between processes 4–8× smaller. Per-epoch timing showed about **1 s waiting for data versus about 128 s of GPU compute**, so the GPU, not the input pipeline, is the bottleneck.
-- **Copy-on-write safety.** File paths are stored as NumPy string arrays instead of Python lists, which avoids reference-count-driven memory growth in forked workers.
-- **Fault tolerance.** Checkpoints are written atomically (`.tmp` → `os.replace`). Training **resumes automatically** from an attached `last_checkpoint.pth`, restoring the model, optimizer, scheduler, scaler and history. The LR schedule is re-aligned if the steps per epoch have changed. A time budget stops training cleanly before Kaggle's 12-hour session limit.
-
----
-
-## Repository structure
-
-```
-.
-├── notebooks/
-│   ├── 01_eda_and_preprocessing.ipynb          # EDA, validation, resizing, class weights
-│   └── 02_training_deeplabv3plus_resnet50.ipynb # DeepLabV3+ / ResNet-50 training
-├── assets/                                     # Figures exported from the notebooks
-├── results/
-│   └── training_history.csv                    # Per-epoch metrics of the reported run
-├── requirements.txt
-├── LICENSE
-└── README.md
-```
-
----
+- `nn.DataParallel` on two T4s leaked about 10 GB of RAM per epoch until the kernel was killed. Training on one GPU stays at about 3 GB.
+- Sending `uint8` batches and normalising on the GPU cut the data wait to about 1 s per epoch.
+- Runs save a checkpoint every epoch, resume automatically, and stop cleanly before the 12-hour session limit.
 
 ## Reproducing
 
-The notebooks are written for **Kaggle** (paths under `/kaggle/input` and `/kaggle/working`).
+The notebooks are written for **Kaggle**, using a T4 GPU with Internet on.
 
-1. **Notebook 01:** attach the [RescueNet dataset](https://www.kaggle.com/datasets/yaroslavchyrko/rescuenet) and run all cells. A GPU is not needed; the run takes about 13 minutes on 4 CPU cores. It produces `rescuenet_resized.tar` (about 2.1 GB), `manifest.csv`, `dataset_info.json`, `class_weights.npz` and `figures/`.
-2. **Notebook 02:** attach notebook 01's output (*Add Input → Your Work*). Turn on a **GPU (T4 or P100)** and **Internet** (for the `segmentation-models-pytorch` package and the ImageNet weights), then run all cells. It produces `best_model.pth`, `last_checkpoint.pth`, `history.csv` and `training_config.json`.
-3. **Resuming:** if a run is interrupted, attach that run's output as an input and run again. Training continues from the last finished epoch.
+1. **Preprocess:** attach the [RescueNet dataset](https://www.kaggle.com/datasets/yaroslavchyrko/rescuenet) to notebook 01 and run it. It needs no GPU and takes about 13 minutes.
+2. **Train:** attach notebook 01's output (*Add Input → Your Work*) to any 02 notebook and run it. The reported runs took about 1.3 to 2.8 hours each. To resume an interrupted run, attach its output and run again.
+3. **Evaluate:** attach the outputs of notebook 01 and of the models you trained to notebook 03 and run it. One model is enough.
 
-To try a different model, change `arch` / `encoder` in `CFG`, for example `Unet` + `efficientnet-b3`, or `FPN` + `tu-convnext_tiny`.
+To run locally, use `pip install -r requirements.txt` and change the `/kaggle/...` paths in each notebook. Trained weights are not included in this repository.
 
-To run locally, install the dependencies with `pip install -r requirements.txt` and change `DATA_ROOT` / `WORK_DIR` at the top of each notebook.
+## Limitations and next steps
 
----
+- The changes in the improved SegFormer were motivated by the original model's **test** errors, so its test score may be slightly optimistic. Its val mIoU improved by the same amount (0.637 → 0.650).
+- All data comes from one hurricane, so performance on other disasters is untested.
+- Each model was trained with one seed; the confidence intervals cover test-image sampling, not variation between training runs.
+- Next: inference at native resolution, an ensemble that includes the improved SegFormer, and a per-building damage metric.
 
-## Roadmap
+## Authors
 
-- [ ] Notebook 03: evaluate on the held-out **test split**, with per-class IoU, a confusion matrix and qualitative prediction overlays
-- [ ] Sliding-window / test-time-augmentation inference at native resolution
-- [ ] Encoder comparison (ResNet-34, EfficientNet, ConvNeXt) and other architectures (UNet++, SegFormer)
-- [ ] Merge the damage classes for a building-level damage-assessment metric
-
----
+- **Vandit Gupta**: [GitHub](https://github.com/VanditGupta0) · [Kaggle](https://www.kaggle.com/vanditgupta06)
+- **Sambhav Jain**: [GitHub](https://github.com/sambhav3009) · [Kaggle](https://www.kaggle.com/hisambhav)
 
 ## Citation
 
@@ -170,4 +166,4 @@ If you use the dataset, please cite the original authors:
 
 ## License
 
-The code in this repository is released under the [MIT License](LICENSE). The RescueNet dataset is **not** included and is covered by its own license and terms of use.
+Our code is released under the [MIT License](LICENSE). The RescueNet dataset is not included and has its own license and terms of use.
